@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 _MAGIC = b"S20H"
-_MIN_KEEP = 6
+_SIZE_BUDGET = 60
 
 
 def _push(value, sink):
@@ -32,17 +32,29 @@ def _pull(data, cursor):
 def fit(samples):
     if not samples:
         raise ValueError("samples are required")
-    support = {}
+    pos = {}
+    neg = {}
     for item in samples:
+        bag = pos if int(item.get("y", 0)) == 1 else neg
         for raw in item["indicators"]:
             code = int(raw)
-            support[code] = support.get(code, 0) + 1
-    span = max(support) + 1 if support else 0
-    limit = span // 8
-    if limit < _MIN_KEEP:
-        limit = _MIN_KEEP
-    ranked = sorted(support, key=lambda code: (-support[code], code))
-    return {"keep": sorted(ranked[:limit])}
+            bag[code] = bag.get(code, 0) + 1
+    # Keep codes that mark positive samples: seen in positives more than
+    # once, and more often than in negatives. Codes shared with negative
+    # samples only waste budget and raise false positives.
+    ranked = sorted(
+        (code for code in pos if pos[code] >= 2 and pos[code] > neg.get(code, 0)),
+        key=lambda code: (neg.get(code, 0) - pos[code], code),
+    )
+    if not ranked:
+        ranked = sorted(pos, key=lambda code: (neg.get(code, 0) - pos[code], code))
+    keep = []
+    for code in ranked:
+        trial = sorted(keep + [code])
+        if len(serialize({"keep": trial})) > _SIZE_BUDGET:
+            continue
+        keep = trial
+    return {"keep": keep}
 
 
 def score(model, queries):
